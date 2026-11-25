@@ -190,6 +190,9 @@ namespace Bonobo.Git.Server.Models
         public IList<SshKeyModel> Keys { get; set; }
 
         public AddSshKeyModel NewKey { get; set; }
+
+        /// <summary>The server's authorized_keys could not be rewritten, so the keys listed may not be what sshd uses</summary>
+        public bool KeyFileOutOfDate { get; set; }
     }
 
     public class AddSshKeyModel

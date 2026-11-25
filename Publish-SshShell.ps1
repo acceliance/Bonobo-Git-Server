@@ -10,7 +10,7 @@
       3. on the server, optionally stops running shell processes (they lock the exe), then runs
          Setup-PublishedSsh.ps1 from the site folder with the new build as -ShellSource.
 
-    Setup-PublishedSsh.ps1 is what puts the shell in C:\ProgramData\Bonobo\ssh-shell and writes its
+    Setup-PublishedSsh.ps1 is what puts the shell in the site's own folder under C:\ProgramData\Bonobo and writes its
     .exe.config from the site's web.config, so a rebuilt shell never keeps a stale configuration. It
     also repairs the ACLs, makes sure the Match User block is in sshd_config, restarts sshd and
     recycles the site's application pool. Everything on the server is left as the setup script

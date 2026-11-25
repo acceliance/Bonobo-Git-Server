@@ -11,17 +11,23 @@
          if the Windows Feature has no Feature-on-Demand payload for this build).
       2. Create the local 'git' account used as the sshd forced-command identity.
       3. Deploy Bonobo.Git.Server.SshShell outside the web root (default
-         C:\ProgramData\Bonobo\ssh-shell) from App_Data\ssh-shell in the published output, or from
-         the folder given with -ShellSource, and write its .exe.config from the site's web.config
-         with every path made absolute.
-      4. Create C:\ProgramData\Bonobo\ssh for authorized_keys and ACL it so the application pool
-         identity can rewrite it and 'git' can read it.
+         C:\ProgramData\Bonobo\<instance>\ssh-shell) from App_Data\ssh-shell in the published
+         output, or from the folder given with -ShellSource, and write its .exe.config from the
+         site's web.config with every path made absolute.
+      4. Create C:\ProgramData\Bonobo\<instance>\ssh for authorized_keys and ACL it, and any
+         authorized_keys already there, so the application pool identity can rewrite it and 'git'
+         can read it.
       5. Grant the 'git' account traverse rights down to the site and Modify on App_Data (it
          reads git.exe and the database, writes the SQLite journal, pushes and logs there).
       6. Patch App_Data\config.xml: absolute Repositories path, SshEnabled, SshHost.
       7. Patch web.config's SshAuthorizedKeysPath / SshShellPath / SshServiceAccount.
       8. Insert a "Match User git" block into sshd_config (before "Match Group
-         administrators" if present), validate it and restart sshd.
+         administrators" if present), or add this site's authorized_keys to the block's
+         AuthorizedKeysFile line, validate it and restart sshd if it changed.
+
+    Several Bonobo sites on one server are supported: run the script once per site, each run
+    gets its own instance folders (see -InstanceName). Installations made before that keep the
+    single C:\ProgramData\Bonobo\ssh-shell and C:\ProgramData\Bonobo\ssh folders.
       9. Recycle the application pool so the site regenerates authorized_keys.
 
     The application pool identity is read from IIS by matching the site (or application) whose
@@ -47,13 +53,22 @@
     from the SshShell project's output. Copy that project's bin\Release here by hand if the
     published output does not contain it.
 
+.PARAMETER InstanceName
+    Name of this Bonobo installation, used to keep several sites on one server apart. Defaults to
+    the IIS site name. Each instance gets its own shell (its .exe.config points at that site's
+    database) and its own authorized_keys, and every instance's authorized_keys is listed on the
+    one 'Match User git' AuthorizedKeysFile line in sshd_config. A key that is registered on two
+    sites authenticates as the site whose file sshd reads first.
+
 .PARAMETER ShellDir
     Where the shell is deployed to. Outside the web root, readable by 'git', not writable by the
-    application pool identity.
+    application pool identity. Defaults to C:\ProgramData\Bonobo\<InstanceName>\ssh-shell, or to
+    the older single-site C:\ProgramData\Bonobo\ssh-shell when that shell already serves this site.
 
 .PARAMETER KeysDir
-    Folder holding authorized_keys. The application pool identity gets Modify on it, 'git' gets
-    read.
+    Folder holding authorized_keys. The application pool identity gets Modify on it and on the
+    file, 'git' gets read. Defaults to C:\ProgramData\Bonobo\<InstanceName>\ssh, or to the older
+    C:\ProgramData\Bonobo\ssh alongside the older shell folder.
 
 .PARAMETER GitAccount
     Local Windows account sshd will authenticate the forced command as.
@@ -74,8 +89,9 @@
 param(
     [string]$SiteRoot        = '',
     [string]$ShellSource     = '',
-    [string]$ShellDir        = 'C:\ProgramData\Bonobo\ssh-shell',
-    [string]$KeysDir         = 'C:\ProgramData\Bonobo\ssh',
+    [string]$InstanceName    = '',
+    [string]$ShellDir        = '',
+    [string]$KeysDir         = '',
     [string]$GitAccount      = 'git',
     [string]$SshHostName     = '',
     [string]$AppPoolIdentity = ''
@@ -108,8 +124,6 @@ Bonobo.Git.Server.SshShell\bin\Release folder from the build machine to this ser
 "@
     }
 }
-$ShellExePath       = Join-Path $ShellDir $ShellExeName
-$AuthorizedKeysPath = Join-Path $KeysDir 'authorized_keys'
 $SshdConfigPath     = "$env:ProgramData\ssh\sshd_config"
 $WebConfigPath      = Join-Path $SiteRoot 'web.config'
 $ConfigXmlPath      = Join-Path $AppData 'config.xml'
@@ -177,6 +191,57 @@ if ([string]::IsNullOrWhiteSpace($SshHostName)) {
     else { $SshHostName = $env:COMPUTERNAME.ToLowerInvariant() }
     Write-Info "SSH host name not given; using '$SshHostName'."
 }
+
+# ---------------------------------------------------------------------------
+Write-Step "Instance folders"
+# Several Bonobo sites can share one sshd: each gets its own shell, because the shell's .exe.config
+# names one database, and its own authorized_keys, because each site rewrites its file whole.
+# Nothing is taken from the site's web.config here: a publish overwrites it with the build
+# machine's values, which may well name another site's files.
+if ([string]::IsNullOrWhiteSpace($InstanceName)) {
+    $InstanceName = if ($iisSiteName) { $iisSiteName } else { Split-Path $SiteRoot -Leaf }
+}
+$InstanceName = $InstanceName -replace '[\\/:*?"<>|\s]', '_'
+
+# Installations made before multi-site support used one fixed pair of folders. Keep using them for
+# the site they already serve, so re-running this script does not move a working setup.
+$legacyShellDir = 'C:\ProgramData\Bonobo\ssh-shell'
+$legacyKeysDir  = 'C:\ProgramData\Bonobo\ssh'
+$legacyOwner    = $null
+$legacyShellCfg = Join-Path $legacyShellDir ($ShellExeName + '.config')
+if (Test-Path $legacyShellCfg) {
+    $legacyXml = New-Object System.Xml.XmlDocument
+    $legacyXml.Load($legacyShellCfg)
+    $legacyNode = $legacyXml.SelectSingleNode("/configuration/appSettings/add[@key='UserConfiguration']")
+    if ($legacyNode) { $legacyOwner = $legacyNode.GetAttribute('value') }
+}
+$servedByLegacy = $legacyOwner -and $legacyOwner.StartsWith($SiteRoot + '\', [StringComparison]::OrdinalIgnoreCase)
+
+if ([string]::IsNullOrWhiteSpace($ShellDir)) {
+    $ShellDir = if ($servedByLegacy) { $legacyShellDir } else { "C:\ProgramData\Bonobo\$InstanceName\ssh-shell" }
+}
+if ([string]::IsNullOrWhiteSpace($KeysDir)) {
+    $KeysDir = if ($servedByLegacy) { $legacyKeysDir } else { "C:\ProgramData\Bonobo\$InstanceName\ssh" }
+}
+
+# Refuse to take over a shell that already serves another site: rewriting its .exe.config would
+# point every key of that site at this site's database.
+$targetShellCfg = Join-Path $ShellDir ($ShellExeName + '.config')
+if (Test-Path $targetShellCfg) {
+    $targetXml = New-Object System.Xml.XmlDocument
+    $targetXml.Load($targetShellCfg)
+    $ownerNode = $targetXml.SelectSingleNode("/configuration/appSettings/add[@key='UserConfiguration']")
+    $owner = if ($ownerNode) { $ownerNode.GetAttribute('value') } else { '' }
+    if ([IO.Path]::IsPathRooted($owner) -and -not $owner.StartsWith($SiteRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "$ShellDir already serves another site ($owner). Pass a different -InstanceName or -ShellDir."
+    }
+}
+
+$ShellExePath       = Join-Path $ShellDir $ShellExeName
+$AuthorizedKeysPath = Join-Path $KeysDir 'authorized_keys'
+Write-Info "Instance:        $InstanceName"
+Write-Info "Shell:           $ShellExePath"
+Write-Info "authorized_keys: $AuthorizedKeysPath"
 
 # ---------------------------------------------------------------------------
 Write-Step "1. Windows OpenSSH Server"
@@ -353,6 +418,16 @@ icacls $KeysDir /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Nul
 icacls $KeysDir /grant "${AppPoolIdentity}:(OI)(CI)M" | Out-Null
 icacls $KeysDir /grant "${GitAccount}:(OI)(CI)RX" | Out-Null
 Write-Info "ACL'd $KeysDir for $AppPoolIdentity (modify) and $GitAccount (read)."
+# The folder's ACL only reaches files that inherit it, and Bonobo turns inheritance off on the
+# file it writes. A file left by an earlier setup, or written under another application pool, can
+# therefore deny the current pool - and Bonobo replaces the file by deleting it, which a Modify on
+# the folder alone does not allow. Grant the pool on the files themselves too.
+foreach ($f in @($AuthorizedKeysPath, "$AuthorizedKeysPath.tmp")) {
+    if (Test-Path $f) {
+        icacls $f /grant "${AppPoolIdentity}:M" "${GitAccount}:R" | Out-Null
+        Write-Info "Granted $AppPoolIdentity Modify on existing $f."
+    }
+}
 
 # ---------------------------------------------------------------------------
 Write-Step "5. Grant '$GitAccount' access to the site"
@@ -419,14 +494,46 @@ Write-Info "SshServiceAccount     = $GitAccount"
 
 # ---------------------------------------------------------------------------
 Write-Step "8. sshd_config"
-$sshdLines = Get-Content $SshdConfigPath
-$alreadyThere = $sshdLines -match ('^\s*Match\s+User\s+' + [regex]::Escape($GitAccount) + '\b') | Select-Object -First 1
-if ($alreadyThere) {
-    Write-Info "'Match User $GitAccount' block already present; leaving sshd_config untouched."
+$sshdLines = @(Get-Content $SshdConfigPath)
+$sshdChanged = $false
+$newLines = $sshdLines
+# sshd reads every file named on the AuthorizedKeysFile line, so one 'Match User git' block can
+# serve several Bonobo sites: each site's file is added to the line once.
+$keysToken = if ($AuthorizedKeysPath -match '\s') { '"' + $AuthorizedKeysPath + '"' } else { $AuthorizedKeysPath }
+$matchUserIndex = -1
+for ($i = 0; $i -lt $sshdLines.Count; $i++) {
+    if ($sshdLines[$i] -match ('^\s*Match\s+User\s+' + [regex]::Escape($GitAccount) + '\s*$')) { $matchUserIndex = $i; break }
+}
+if ($matchUserIndex -ge 0) {
+    $blockEnd = $sshdLines.Count
+    for ($i = $matchUserIndex + 1; $i -lt $sshdLines.Count; $i++) {
+        if ($sshdLines[$i] -match '^\s*Match\b') { $blockEnd = $i; break }
+    }
+    $keysLineIndex = -1
+    for ($i = $matchUserIndex + 1; $i -lt $blockEnd; $i++) {
+        if ($sshdLines[$i] -match '^\s*AuthorizedKeysFile\s') { $keysLineIndex = $i; break }
+    }
+    $newLines = [System.Collections.Generic.List[string]]::new([string[]]$sshdLines)
+    if ($keysLineIndex -ge 0) {
+        $listed = @([regex]::Matches(($sshdLines[$keysLineIndex] -replace '^\s*AuthorizedKeysFile\s+', ''), '"[^"]*"|\S+') |
+                    ForEach-Object { $_.Value.Trim('"') })
+        if ($listed | Where-Object { [string]::Equals($_, $AuthorizedKeysPath, [StringComparison]::OrdinalIgnoreCase) }) {
+            Write-Info "'Match User $GitAccount' already lists $AuthorizedKeysPath."
+        } else {
+            $newLines[$keysLineIndex] = $sshdLines[$keysLineIndex].TrimEnd() + ' ' + $keysToken
+            $sshdChanged = $true
+            Write-Info "Added $AuthorizedKeysPath to the existing AuthorizedKeysFile line."
+        }
+    } else {
+        $newLines.Insert($matchUserIndex + 1, "    AuthorizedKeysFile $keysToken")
+        $sshdChanged = $true
+        Write-Info "Added an AuthorizedKeysFile line to the existing 'Match User $GitAccount' block."
+    }
+    $newLines = $newLines.ToArray()
 } else {
     $block = @(
         "Match User $GitAccount"
-        "    AuthorizedKeysFile $AuthorizedKeysPath"
+        "    AuthorizedKeysFile $keysToken"
         "    PubkeyAuthentication yes"
         "    PasswordAuthentication no"
         "    AllowTcpForwarding no"
@@ -443,6 +550,10 @@ if ($alreadyThere) {
         $newLines = $sshdLines + $block
         Write-Info "Appended block at end of file."
     }
+    $sshdChanged = $true
+}
+
+if ($sshdChanged) {
     Copy-Item $SshdConfigPath "$SshdConfigPath.bak" -Force
     # No BOM: Windows PowerShell 5.1's 'Set-Content -Encoding UTF8' adds one, which sshd can reject.
     [IO.File]::WriteAllLines($SshdConfigPath, [string[]]$newLines, (New-Object System.Text.UTF8Encoding($false)))
@@ -457,9 +568,11 @@ $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) {
     Write-Warning "sshd -t reported a problem with sshd_config:`n$sshdTest"
     Write-Warning "Not restarting sshd. Fix $SshdConfigPath (backup at $SshdConfigPath.bak) and run Restart-Service sshd yourself."
-} else {
+} elseif ($sshdChanged) {
     Restart-Service sshd
     Write-Info "sshd_config OK, sshd restarted."
+} else {
+    Write-Info "sshd_config OK and unchanged; sshd not restarted."
 }
 
 # ---------------------------------------------------------------------------
