@@ -310,19 +310,29 @@ It finds the IIS site whose physical path is the folder and reads its applicatio
 * install and start Windows OpenSSH Server, with the same fallback to Microsoft's Win32-OpenSSH
   release as the local script;
 * create the local `git` account (or the one given with `-GitAccount`);
-* copy the shell to `C:\ProgramData\Bonobo\ssh-shell` (readable by `git`, not writable by the
-  application pool) and write its `.exe.config` from the site's `web.config`, with the
+* copy the shell to `C:\ProgramData\Bonobo\<instance>\ssh-shell` (readable by `git`, not writable
+  by the application pool) and write its `.exe.config` from the site's `web.config`, with the
   connection string and every path made absolute;
-* create `C:\ProgramData\Bonobo\ssh` for `authorized_keys`, writable by the application pool
-  identity and readable by `git`, and grant `git` traverse rights down to the site and Modify on
-  `App_Data`;
+* create `C:\ProgramData\Bonobo\<instance>\ssh` for `authorized_keys`, writable by the application
+  pool identity and readable by `git`, grant the pool Modify on an `authorized_keys` already there,
+  and grant `git` traverse rights down to the site and Modify on `App_Data`;
 * patch `App_Data\config.xml` (absolute `Repositories` path, `SshEnabled`, `SshHost`) and
   `web.config` (`SshAuthorizedKeysPath`, `SshShellPath`, `SshServiceAccount`);
-* insert the `Match User git` block into `sshd_config`, keeping a `.bak` copy, validate it with
-  `sshd -t` and restart sshd;
+* insert the `Match User git` block into `sshd_config`, or add this site's `authorized_keys` to
+  that block's `AuthorizedKeysFile` line, keeping a `.bak` copy, validate it with `sshd -t` and
+  restart sshd when it changed;
 * recycle the application pool so the site regenerates `authorized_keys`.
 
 Re-run it after every publish, since a publish overwrites `web.config`.
+
+Several Bonobo sites can share one server and one `git` account. `<instance>` is the IIS site
+name (override it with `-InstanceName`), so each site gets its own shell, whose `.exe.config`
+names that site's database, and its own `authorized_keys`. Every site's file is listed on the one
+`AuthorizedKeysFile` line, and each key line's forced command starts that site's shell. The script
+refuses to reuse a shell folder that already serves another site. A key registered on two sites
+logs in to whichever site's file sshd reads first, so give each site its own keys. A site set up
+before multi-site support keeps the single `C:\ProgramData\Bonobo\ssh-shell` and
+`C:\ProgramData\Bonobo\ssh` folders.
 
 ##### Building the shell here and installing it on the server
 
@@ -338,7 +348,7 @@ whole round trip over the SSH access you already have to the server (it needs `s
 * It builds `Bonobo.Git.Server.SshShell` in Release (through `Deploy-SshShell.ps1`; `-SkipBuild`
   reuses the existing output), copies the package to a temporary folder in `C:\Windows\Temp` on the
   server, and runs `Setup-PublishedSsh.ps1` there with that build as `-ShellSource`.
-* So the shell ends up in `C:\ProgramData\Bonobo\ssh-shell` with a freshly written `.exe.config`,
+* So the shell ends up in that site's shell folder with a freshly written `.exe.config`,
   the ACLs are re-applied, sshd is restarted and the application pool recycled, exactly as in the
   previous section. The temporary folders on both machines are removed afterwards.
 * A running shell locks its exe, so the copy fails while someone is cloning, fetching or pushing.

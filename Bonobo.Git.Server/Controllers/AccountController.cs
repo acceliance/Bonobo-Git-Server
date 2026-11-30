@@ -302,6 +302,7 @@ namespace Bonobo.Git.Server.Controllers
                 Username = user.Username,
                 Keys = SshKeyRepository.GetKeysForUser(user.Id),
                 NewKey = new AddSshKeyModel { UserId = user.Id },
+                KeyFileOutOfDate = AuthorizedKeysSynchronizer.LastSynchronizationFailed,
             };
         }
 

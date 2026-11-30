@@ -18,8 +18,15 @@ namespace Bonobo.Git.Server.Security
         /// <summary>
         /// Rewrites the whole authorized_keys file from the current set of keys. Called whenever a
         /// key is added or removed, and once at start-up so that a lost or stale file repairs itself.
+        /// Returns false when the file could not be written; the failure is logged, not thrown.
         /// </summary>
-        void Synchronize();
+        bool Synchronize();
+
+        /// <summary>
+        /// True while the most recent write of authorized_keys in this application failed, i.e. the
+        /// file on disk may not match the keys shown in the UI. Cleared by the next successful write.
+        /// </summary>
+        bool LastSynchronizationFailed { get; }
     }
 
     /// <summary>
@@ -42,29 +49,53 @@ namespace Bonobo.Git.Server.Security
 
         private static readonly object FileLock = new object();
 
+        /// <summary>
+        /// Static because the synchronizer is resolved afresh for every request: a failure at
+        /// start-up or on one request must still be visible on the next page view.
+        /// </summary>
+        private static volatile bool lastSynchronizationFailed;
+
         [Dependency]
         public ISshKeyRepository SshKeyRepository { get; set; }
 
-        public void Synchronize()
+        public bool LastSynchronizationFailed
+        {
+            get { return lastSynchronizationFailed; }
+        }
+
+        public bool Synchronize()
         {
             if (!SshSettings.IsConfigured)
             {
                 Log.Verbose("SSH: Not configured, skipping authorized_keys synchronization");
-                return;
+                return true;
             }
 
+            return SynchronizeTo(SshSettings.AuthorizedKeysPath, SshSettings.ShellPath);
+        }
+
+        /// <summary>
+        /// Writes the file to the given location. Separate from <see cref="Synchronize"/>, which
+        /// reads the locations from web.config, so that a failing write can be tested.
+        /// </summary>
+        public bool SynchronizeTo(string authorizedKeysPath, string shellPath)
+        {
             try
             {
                 var keys = SshKeyRepository.GetAllKeys();
-                WriteFile(SshSettings.AuthorizedKeysPath, BuildFileContent(SshSettings.ShellPath, keys));
-                Log.Information("SSH: Wrote {KeyCount} key(s) to {Path}", keys.Count, SshSettings.AuthorizedKeysPath);
+                WriteFile(authorizedKeysPath, BuildFileContent(shellPath, keys));
+                Log.Information("SSH: Wrote {KeyCount} key(s) to {Path}", keys.Count, authorizedKeysPath);
+                lastSynchronizationFailed = false;
+                return true;
             }
             catch (Exception ex)
             {
                 // A failure here means the file on disk no longer matches the database. That is worth
                 // shouting about, but it must not take down the request that triggered it - the
-                // start-up synchronization will try again.
-                Log.Error(ex, "SSH: Failed to write authorized_keys to {Path}", SshSettings.AuthorizedKeysPath);
+                // start-up synchronization will try again, and the SSH keys page says so meanwhile.
+                Log.Error(ex, "SSH: Failed to write authorized_keys to {Path}", authorizedKeysPath);
+                lastSynchronizationFailed = true;
+                return false;
             }
         }
 

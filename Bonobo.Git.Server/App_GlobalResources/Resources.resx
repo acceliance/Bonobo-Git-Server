@@ -1011,6 +1011,12 @@ The regular C# string formatting rules apply: To get {} in your link you need to
   <data name="Account_SshKeys_NotConfigured" xml:space="preserve">
     <value>SSH access is not enabled on this server, so these keys do not grant access yet. An administrator can enable it in Global Settings.</value>
   </data>
+  <data name="Account_SshKeys_KeyFileOutOfDate" xml:space="preserve">
+    <value>The server's SSH key file could not be updated. Keys added or removed recently are saved, but do not take effect until an administrator fixes it.</value>
+  </data>
+  <data name="Account_SshKeys_KeyFileOutOfDate_Admin" xml:space="preserve">
+    <value>Bonobo could not write {0}. Give the application pool identity Modify on that file and its folder, then recycle the application pool. The log in App_Data\Logs has the exact error.</value>
+  </data>
   <data name="Repository_Detail_Location_Ssh" xml:space="preserve">
     <value>SSH Repository Location</value>
   </data>

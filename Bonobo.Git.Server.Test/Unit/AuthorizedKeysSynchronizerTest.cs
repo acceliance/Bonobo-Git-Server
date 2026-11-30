@@ -1,8 +1,11 @@
-﻿using Bonobo.Git.Server.Models;
+﻿using Bonobo.Git.Server.Data;
+using Bonobo.Git.Server.Models;
 using Bonobo.Git.Server.Security;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Moq;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace Bonobo.Git.Server.Test.Unit
@@ -110,6 +113,83 @@ namespace Bonobo.Git.Server.Test.Unit
             var content = AuthorizedKeysSynchronizer.BuildFileContent(ShellPath, new[] { Key("Laptop", DateTime.UtcNow) });
 
             Assert.IsFalse(content.Contains("\r"), "OpenSSH reads this file, so it should not contain carriage returns");
+        }
+
+        [TestMethod]
+        public void SuccessfulWriteReportsSuccessAndWritesTheKeys()
+        {
+            var key = Key("Laptop", DateTime.UtcNow);
+            var directory = NewTemporaryDirectory();
+            try
+            {
+                var path = Path.Combine(directory, "authorized_keys");
+                var synchronizer = Synchronizer(key);
+
+                Assert.IsTrue(synchronizer.SynchronizeTo(path, ShellPath));
+                Assert.IsFalse(synchronizer.LastSynchronizationFailed);
+                StringAssert.Contains(File.ReadAllText(path), key.Id.ToString("D"));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [TestMethod]
+        public void FailedWriteIsReportedInsteadOfThrown()
+        {
+            var directory = NewTemporaryDirectory();
+            try
+            {
+                var path = Path.Combine(directory, "authorized_keys");
+                // The file is written beside its destination first; a folder in that place makes the write fail
+                Directory.CreateDirectory(path + ".tmp");
+                var synchronizer = Synchronizer(Key("Laptop", DateTime.UtcNow));
+
+                Assert.IsFalse(synchronizer.SynchronizeTo(path, ShellPath));
+                Assert.IsTrue(synchronizer.LastSynchronizationFailed);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [TestMethod]
+        public void FailureIsVisibleToTheNextInstanceUntilAWriteSucceeds()
+        {
+            var directory = NewTemporaryDirectory();
+            try
+            {
+                var path = Path.Combine(directory, "authorized_keys");
+                Directory.CreateDirectory(path + ".tmp");
+                Synchronizer(Key("Laptop", DateTime.UtcNow)).SynchronizeTo(path, ShellPath);
+
+                // Unity hands every request a new synchronizer, so the page sees the failure through another instance
+                Assert.IsTrue(Synchronizer().LastSynchronizationFailed);
+
+                Directory.Delete(path + ".tmp");
+                Assert.IsTrue(Synchronizer().SynchronizeTo(path, ShellPath));
+                Assert.IsFalse(Synchronizer().LastSynchronizationFailed);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static AuthorizedKeysSynchronizer Synchronizer(params SshKeyModel[] keys)
+        {
+            var repository = new Mock<ISshKeyRepository>();
+            repository.Setup(r => r.GetAllKeys()).Returns(keys.ToList());
+            return new AuthorizedKeysSynchronizer { SshKeyRepository = repository.Object };
+        }
+
+        private static string NewTemporaryDirectory()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "bonobo-authorized-keys-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            return directory;
         }
 
         private static SshKeyModel Key(string name, DateTime createdAt)

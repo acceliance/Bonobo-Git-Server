@@ -2811,7 +2811,25 @@ namespace Bonobo.Git.Server.App_GlobalResources {
                 return ResourceManager.GetString("Account_SshKeys_NotConfigured", resourceCulture);
             }
         }
-        
+
+        /// <summary>
+        ///   Looks up a localized string similar to The server&apos;s SSH key file could not be updated. Keys added or removed recently are saved, but do not take effect until an administrator fixes it..
+        /// </summary>
+        public static string Account_SshKeys_KeyFileOutOfDate {
+            get {
+                return ResourceManager.GetString("Account_SshKeys_KeyFileOutOfDate", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Bonobo could not write {0}. Give the application pool identity Modify on that file and its folder, then recycle the application pool. The log in App_Data\Logs has the exact error..
+        /// </summary>
+        public static string Account_SshKeys_KeyFileOutOfDate_Admin {
+            get {
+                return ResourceManager.GetString("Account_SshKeys_KeyFileOutOfDate_Admin", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to SSH Repository Location.
         /// </summary>

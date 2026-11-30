@@ -12,18 +12,38 @@ else
     <h1>@Model.Username</h1>
     <h2>@Resources.Account_SshKeys_Title</h2>
 
-    @if (TempData["SshKeyAddSuccess"] != null && (bool)TempData["SshKeyAddSuccess"])
-    {
-        <div class="summary-success">
-            <p>@Resources.Account_SshKeys_AddSuccess</p>
-        </div>
+    @{
+        // Read both flags on every request, so that they are consumed even when they are not shown.
+        bool addSuccess = TempData["SshKeyAddSuccess"] as bool? == true;
+        bool deleteSuccess = TempData["SshKeyDeleteSuccess"] as bool? == true;
     }
 
-    @if (TempData["SshKeyDeleteSuccess"] != null && (bool)TempData["SshKeyDeleteSuccess"])
+    @if (Model.KeyFileOutOfDate)
     {
-        <div class="summary-success">
-            <p>@Resources.Account_SshKeys_DeleteSuccess</p>
+        // Shown instead of the success messages: the change is in the database, but sshd does not know about it.
+        <div class="summary-error">
+            <p>@Resources.Account_SshKeys_KeyFileOutOfDate</p>
+            @if (User.IsInRole(Definitions.Roles.Administrator))
+            {
+                <p>@String.Format(Resources.Account_SshKeys_KeyFileOutOfDate_Admin, Bonobo.Git.Server.Configuration.SshSettings.AuthorizedKeysPath)</p>
+            }
         </div>
+    }
+    else
+    {
+        if (addSuccess)
+        {
+            <div class="summary-success">
+                <p>@Resources.Account_SshKeys_AddSuccess</p>
+            </div>
+        }
+
+        if (deleteSuccess)
+        {
+            <div class="summary-success">
+                <p>@Resources.Account_SshKeys_DeleteSuccess</p>
+            </div>
+        }
     }
 
     @if (!UserConfiguration.Current.HasSshConfigured)
