@@ -167,6 +167,7 @@ namespace Bonobo.Git.Server
                 model.Encoding = encoding;
                 model.IsText = model.Text != null;
                 model.IsMarkdown = model.IsText && Path.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase);
+                model.IsMermaid = model.IsText && FileDisplayHandler.IsMermaid(path);
             }
             model.TextBrush = FileDisplayHandler.GetBrush(path);
 

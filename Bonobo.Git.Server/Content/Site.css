@@ -128,6 +128,11 @@ Tags .tag a { background-color: rgba(148, 190, 214, 1); border-radius: 5px; colo
 .blob img {margin: 1em auto; display: block;}
 
 .markdown { padding: 1em; }
+.mermaid-diagram { padding: 1em; text-align: center; overflow-x: auto; }
+.mermaid-diagram svg { max-width: 100%; height: auto; }
+.mermaid-error { padding: 0.5em 1em; color: #a94442; background: #f2dede; border-bottom: 1px solid #ebccd1; white-space: pre-wrap; font-size: 0.8em; }
+[hidden] { display: none !important; }
+
 .markdown blockquote { background: #f6f6f6; border-left: 4px solid #ddd; margin: 0.5em 0; padding: 0.5em 1em; }
 
 .blame { overflow-x: auto }

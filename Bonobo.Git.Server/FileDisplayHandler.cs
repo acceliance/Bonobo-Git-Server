@@ -20,6 +20,16 @@ namespace Bonobo.Git.Server
             return MimeTypeMap.GetMimeType(Path.GetExtension(fileName.ToLower())).Contains("image");
         }
 
+        public static bool IsMermaid(string fileName)
+        {
+            if (String.IsNullOrWhiteSpace(fileName))
+            {
+                return false;
+            }
+            var extension = Path.GetExtension(fileName).ToLowerInvariant();
+            return extension == ".mmd" || extension == ".mermaid";
+        }
+
         public static string GetBrush(string fileName)
         {
             if (String.IsNullOrWhiteSpace(fileName)) 

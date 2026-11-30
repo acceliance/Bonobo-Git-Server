@@ -27,6 +27,13 @@
         {
             <div class="markdown">@Html.MarkdownToHtml(Model.Text, (Guid)ViewBag.ID, Model.TreeName, Model.Path)</div>
         }
+        else if (Model.IsText && Model.IsMermaid)
+        {
+            @* The source stays visible until the diagram renders, so the file is still readable without JavaScript or when the diagram has a syntax error. *@
+            <div class="mermaid-diagram" id="mermaid-diagram" hidden></div>
+            <div class="mermaid-error" id="mermaid-error" hidden></div>
+            <pre id="mermaid-source"><code class="nohighlight">@Model.Text</code></pre>
+        }
         else if (Model.IsText)
         {
             <pre><code class="@Model.TextBrush">@Model.Text</code></pre>
@@ -41,4 +48,30 @@
 @section scripts 
 {
     <script>hljs.configure({tabReplace:'    '});hljs.initHighlightingOnLoad();</script>
+    @if (Model != null && Model.IsText && Model.IsMermaid)
+    {
+        @* Loaded only on Mermaid pages: the library is ~3.5 MB, too large for the shared bundle. *@
+        <script src="~/Scripts/mermaid.min.js"></script>
+        <script>
+            (function () {
+                var source = document.getElementById('mermaid-source');
+                var diagram = document.getElementById('mermaid-diagram');
+                var error = document.getElementById('mermaid-error');
+                // 'strict' keeps click handlers and HTML labels in repository files from running script.
+                mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
+                var text = source.textContent;
+                // Parse first: on a syntax error, render() would also leave Mermaid's own error graphic on the page.
+                mermaid.parse(text).then(function () {
+                    return mermaid.render('mermaid-svg', text);
+                }).then(function (result) {
+                    diagram.innerHTML = result.svg;
+                    diagram.hidden = false;
+                    source.hidden = true;
+                }).catch(function (e) {
+                    error.textContent = (e && e.message) ? e.message : String(e);
+                    error.hidden = false;
+                });
+            })();
+        </script>
+    }
 }
