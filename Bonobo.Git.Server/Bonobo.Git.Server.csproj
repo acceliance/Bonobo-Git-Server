@@ -485,6 +485,8 @@
     <Compile Include="Git\Lfs\LfsBatchHandler.cs" />
     <Compile Include="Git\Lfs\LfsModels.cs" />
     <Compile Include="Git\Lfs\LfsObjectStore.cs" />
+    <Compile Include="Git\Lfs\LfsPktLine.cs" />
+    <Compile Include="Git\Lfs\LfsSshTransferSession.cs" />
     <Compile Include="Global.asax.cs">
       <DependentUpon>Global.asax</DependentUpon>
     </Compile>

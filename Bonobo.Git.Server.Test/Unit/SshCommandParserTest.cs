@@ -121,6 +121,57 @@ namespace Bonobo.Git.Server.Test.Unit
             AssertRejected("git-upload-pack ''");
         }
 
+        [TestMethod]
+        public void LfsTransferUploadIsAPush()
+        {
+            var command = ParseOrFail("git-lfs-transfer 'myrepo.git' upload");
+
+            Assert.IsTrue(command.IsLfsTransfer);
+            Assert.AreEqual("lfs-transfer", command.Service);
+            Assert.AreEqual("myrepo", command.RepositoryName);
+            Assert.AreEqual("upload", command.LfsOperation);
+            Assert.AreEqual(RepositoryAccessLevel.Push, command.RequiredAccessLevel);
+        }
+
+        [TestMethod]
+        public void LfsTransferDownloadIsAPull()
+        {
+            // The git-lfs client only quotes what needs quoting, and keeps the slash of an ssh:// URL
+            var command = ParseOrFail("git-lfs-transfer /myrepo.git download");
+
+            Assert.IsTrue(command.IsLfsTransfer);
+            Assert.AreEqual("myrepo", command.RepositoryName);
+            Assert.AreEqual("download", command.LfsOperation);
+            Assert.AreEqual(RepositoryAccessLevel.Pull, command.RequiredAccessLevel);
+        }
+
+        [TestMethod]
+        public void GitCommandsAreNotLfsTransfers()
+        {
+            var command = ParseOrFail("git-upload-pack 'myrepo.git'");
+
+            Assert.IsFalse(command.IsLfsTransfer);
+            Assert.IsNull(command.LfsOperation);
+        }
+
+        [TestMethod]
+        public void LfsTransferWithoutAKnownOperationIsRefused()
+        {
+            AssertRejected("git-lfs-transfer");
+            AssertRejected("git-lfs-transfer 'myrepo.git'");
+            AssertRejected("git-lfs-transfer upload");
+            AssertRejected("git-lfs-transfer 'myrepo.git' delete");
+            AssertRejected("git-lfs-transfer 'myrepo.git' upload download");
+            AssertRejected("git-lfs-transfer '../other.git' upload");
+        }
+
+        [TestMethod]
+        public void OtherLfsCommandsAreRefused()
+        {
+            AssertRejected("git-lfs-authenticate 'myrepo.git' upload");
+            AssertRejected("git-lfs-transferx 'myrepo.git' upload");
+        }
+
         private static SshGitCommand ParseOrFail(string command)
         {
             SshGitCommand result;

@@ -35,7 +35,7 @@ This fork is maintained by [Acceliance](https://github.com/acceliance) and adds 
 * **SSH keys** — users register SSH public keys on their account (ed25519, RSA 2048+, ECDSA and FIDO security keys) and clone over `git@server:repository.git`, the way GitHub works. Each key shows its fingerprint, when it was added and when it was last used; repository pages offer an SSH clone URL beside the HTTP one. Served by Windows OpenSSH with a forced command; see [How to clone over SSH?](#how-to-clone-over-ssh) for users and [SSH access](#ssh-access) for the server setup.
 * **SSH setup scripts** — `Setup-LocalSsh.ps1` performs the whole SSH setup unattended on a development machine running from a source checkout, and `Setup-PublishedSsh.ps1` does the same on a server for a published IIS site: OpenSSH Server, the `git` account, the shell deployment, ACLs, `web.config`, `config.xml` and `sshd_config`. Both ship with the site. See [Unattended setup](#unattended-setup).
 * **Import from URL** — a new repository can be populated from an existing http(s) Git repository (GitHub, GitLab, Azure DevOps, ...) at creation time. All branches and tags are copied; see [How to import an existing repository?](#how-to-import-an-existing-repository-from-a-url).
-* **Git LFS** — the server stores and serves large files for the `git-lfs` client (Batch API, "basic" transfer over HTTP/HTTPS), with the same sign-in and the same pull/push rights as git. Objects live inside each repository, are verified against their SHA-256 on upload, and follow the repository when it is backed up, renamed or deleted. File locking and the `tus` transfer are not implemented. See [How to store large files (Git LFS)?](#how-to-store-large-files-git-lfs).
+* **Git LFS** — the server stores and serves large files for the `git-lfs` client (Batch API, "basic" transfer over HTTP/HTTPS, and the pure SSH transfer `git-lfs-transfer` for repositories cloned over SSH), with the same sign-in and the same pull/push rights as git. Objects live inside each repository, are verified against their SHA-256 on upload, and follow the repository when it is backed up, renamed or deleted. File locking and the `tus` transfer are not implemented. See [How to store large files (Git LFS)?](#how-to-store-large-files-git-lfs).
 * **Updated dependencies** — NuGet packages refreshed to current versions, including the SQL provider dependency fix.
 
 
@@ -163,10 +163,15 @@ git add .gitattributes big.tar && git commit -m "add big.tar" && git push
 
 The client finds the server by itself: for the remote `https://server/project.git` it uses `https://server/project.git/info/lfs`.
 
+A repository cloned **over SSH** (`git@server:project.git`) needs nothing more either: git-lfs 3.0 or later sends the large files through
+the same SSH connection (its "pure SSH" protocol, `git-lfs-transfer`), signed in by the SSH key. Nothing goes through HTTP, so the IIS limits
+below do not apply to it. An older client has to use the HTTP remote, or set `lfs.url` to `https://server/project.git/info/lfs`.
+Deploy the updated SSH shell (`Deploy-SshShell.ps1`) to an existing installation: `sshd_config` and `authorized_keys` do not change.
+
 * Same sign-in and same rights as git: **pull** access to download, **push** access to upload. Anonymous access follows the repository setting.
 * The objects are stored inside the bare repository, in `lfs/objects/ab/cd/<sha256>`, so they are backed up, renamed and deleted with it.
   An upload is checked against its SHA-256 and written to `lfs/tmp` first: a broken upload never leaves a corrupt object.
-* Not implemented: the file locking API (`git lfs lock`) and the `tus` transfer; the client falls back to "basic" by itself.
+* Not implemented: the file locking API (`git lfs lock`), over HTTP and over SSH, and the `tus` transfer; the client falls back to "basic" by itself.
 * **IIS settings** (already in `web.config`): `maxAllowedContentLength` is 4 GB (the IIS maximum) and `executionTimeout` is 2 hours,
   and the WebDAV module is removed, because it answers the HTTP `PUT` of an upload with 405. A reverse proxy or load balancer in front
   of IIS needs the same: no request size limit (or at least the size of your biggest file), and a long timeout.

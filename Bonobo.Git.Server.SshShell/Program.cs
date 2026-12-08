@@ -1,6 +1,7 @@
 using Bonobo.Git.Server.Configuration;
 using Bonobo.Git.Server.Data;
 using Bonobo.Git.Server.Git;
+using Bonobo.Git.Server.Git.Lfs;
 using Bonobo.Git.Server.Models;
 using Bonobo.Git.Server.Security;
 using Serilog;
@@ -110,7 +111,45 @@ namespace Bonobo.Git.Server.SshShell
             Log.Information("SshShell: User {UserId} running {Service} on {RepositoryName}",
                 key.UserId, command.Service, repository.Name);
 
+            if (command.IsLfsTransfer)
+            {
+                // An upload session may also fetch objects, but only with the right to pull - checked, not assumed.
+                bool upload = command.LfsOperation == SshCommandParser.LfsUploadOperation;
+                bool mayPull = !upload || permissionService.HasPermission(key.UserId, repository.Id, RepositoryAccessLevel.Pull);
+                return RunLfsTransfer(container, repository.Name, mayPull, upload);
+            }
+
             return RunGit(container, key.UserId, command.Service, repository.Name);
+        }
+
+        /// <summary>
+        /// Git LFS over SSH (git-lfs-transfer). Unlike git, there is no process to hand the connection
+        /// to: the protocol is served right here, on the pipes sshd wired to the client, and the objects
+        /// land in the same store the HTTP LFS endpoint uses.
+        /// </summary>
+        private static int RunLfsTransfer(IUnityContainer container, string repositoryName, bool allowDownload, bool allowUpload)
+        {
+            var locator = container.Resolve<IGitRepositoryLocator>();
+
+            // Built from the stored repository name, as for git.
+            string repositoryPath = locator.GetRepositoryDirectoryPath(repositoryName).FullName;
+            if (!Directory.Exists(repositoryPath))
+            {
+                Log.Error("SshShell: Repository directory {RepositoryPath} does not exist", repositoryPath);
+                Fail(String.Format("Repository '{0}' not found, or you do not have permission to access it.", repositoryName));
+                return ExitFailure;
+            }
+
+            var session = new LfsSshTransferSession(new LfsObjectStore(repositoryPath), allowDownload, allowUpload);
+
+            // Raw bytes both ways: Console.In/Out would decode and re-encode them.
+            using (Stream input = new BufferedStream(Console.OpenStandardInput(), 81920))
+            using (Stream output = new BufferedStream(Console.OpenStandardOutput(), 81920))
+            {
+                session.Run(input, output);
+                output.Flush();
+            }
+            return 0;
         }
 
         private static int RunGit(IUnityContainer container, Guid userId, string service, string repositoryName)

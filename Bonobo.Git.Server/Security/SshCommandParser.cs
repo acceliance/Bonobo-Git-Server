@@ -10,15 +10,28 @@ namespace Bonobo.Git.Server.Security
     /// </summary>
     public class SshGitCommand
     {
-        /// <summary>'upload-pack', 'receive-pack' or 'upload-archive' - never anything else</summary>
+        /// <summary>'upload-pack', 'receive-pack', 'upload-archive' or 'lfs-transfer' - never anything else</summary>
         public string Service { get; internal set; }
 
         /// <summary>The repository as the client asked for it, with the leading slash and '.git' removed</summary>
         public string RepositoryName { get; internal set; }
 
+        /// <summary>'upload' or 'download' for 'lfs-transfer', null for the git services</summary>
+        public string LfsOperation { get; internal set; }
+
+        /// <summary>Git LFS over SSH: served by the shell itself, there is no git process to start</summary>
+        public bool IsLfsTransfer
+        {
+            get { return Service == SshCommandParser.LfsTransferService; }
+        }
+
         public RepositoryAccessLevel RequiredAccessLevel
         {
-            get { return Service == "receive-pack" ? RepositoryAccessLevel.Push : RepositoryAccessLevel.Pull; }
+            get
+            {
+                bool writes = Service == "receive-pack" || (IsLfsTransfer && LfsOperation == SshCommandParser.LfsUploadOperation);
+                return writes ? RepositoryAccessLevel.Push : RepositoryAccessLevel.Pull;
+            }
         }
     }
 
@@ -30,9 +43,17 @@ namespace Bonobo.Git.Server.Security
     /// This is the only thing standing between a remote client and a process launch, so it is a
     /// strict whitelist: three known services, one argument, and a repository name that cannot
     /// escape the repository directory. Everything else is refused.
+    ///
+    /// The git-lfs client adds one more form, with the operation after the repository:
+    ///
+    ///     git-lfs-transfer 'myrepo.git' upload
     /// </summary>
     public static class SshCommandParser
     {
+        public const string LfsTransferService = "lfs-transfer";
+        public const string LfsUploadOperation = "upload";
+        public const string LfsDownloadOperation = "download";
+
         private static readonly string[] PermittedServices = { "upload-pack", "receive-pack", "upload-archive" };
 
         public static bool TryParse(string command, out SshGitCommand result, out string error)
@@ -57,6 +78,23 @@ namespace Bonobo.Git.Server.Security
                     service = candidate;
                     break;
                 }
+            }
+
+            string lfsOperation = null;
+            if (service == null && TryTakePrefix(ref remainder, "git-" + LfsTransferService))
+            {
+                service = LfsTransferService;
+
+                // The operation is the last word; what is in front of it is the repository, quoted or not.
+                remainder = remainder.Trim();
+                int separator = remainder.LastIndexOfAny(new[] { ' ', '\t' });
+                lfsOperation = separator < 0 ? null : remainder.Substring(separator + 1);
+                if (lfsOperation != LfsUploadOperation && lfsOperation != LfsDownloadOperation)
+                {
+                    error = "git-lfs-transfer expects a repository followed by 'upload' or 'download'.";
+                    return false;
+                }
+                remainder = remainder.Substring(0, separator);
             }
 
             if (service == null)
@@ -87,7 +125,7 @@ namespace Bonobo.Git.Server.Security
                 return false;
             }
 
-            result = new SshGitCommand { Service = service, RepositoryName = repositoryName };
+            result = new SshGitCommand { Service = service, RepositoryName = repositoryName, LfsOperation = lfsOperation };
             return true;
         }
 
